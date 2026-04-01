@@ -1,0 +1,68 @@
+SOLSTICE — USER FLOW
+════════════════════
+
+  ┌─────────────────────┐
+  │   Open Solstice     │
+  └──────────┬──────────┘
+             │
+  ┌──────────▼──────────┐
+  │   /files            │
+  │  Upload PDFs        │
+  │  Run Ingestion      │◄── pdfimages + GPT-4o per page
+  └──────────┬──────────┘
+             │
+  ┌──────────▼──────────┐
+  │   /chat             │
+  │  Describe email     │  "Email about FRUZAQLA efficacy for oncologists"
+  └──────────┬──────────┘
+             │
+  ┌──────────▼──────────┐
+  │  get_available_     │  AI checks what categories + images exist
+  │  categories()       │◄── runs automatically before any questions
+  └──────────┬──────────┘
+             │
+  ┌──────────▼──────────┐
+  │  Clarification      │  AI asks 1-2 questions informed by available content
+  │  Questions          │
+  └──────────┬──────────┘
+             │
+  ┌──────────▼──────────┐
+  │  Auto Claim         │  search_claims → get_claims → get_assets
+  │  Selection          │◄── fully automated, no user input
+  └──────────┬──────────┘
+             │
+  ┌──────────▼──────────┐
+  │  HTML Email         │  Approved claims + assets + ISI
+  │  Generated          │  Rendered inline as live preview
+  └──────────┬──────────┘
+             │
+       ┌─────┬───────────────┬───────────────┐
+       │     │               │               │
+  ┌────▼────┐│         ┌─────▼──────┐  ┌─────▼────────┐
+  │Iterate  ││         │ Fact Check │  │  Copy HTML   │
+  │via chat ││         │ button     │  │  → ESP / MLR │
+  └────┬────┘│         └─────┬──────┘  └──────────────┘
+       │     │               │
+       │     │         search_claims → get_claims
+       │     │         against generated HTML
+       │     │               │
+       └─────┴───────────────┴──────► back to preview
+
+Users follow essentially the same flow we discussed in the system design,
+A few key decisions for this implementation:
+
+ - I did decide to do a round trip to the SQL db via chromadb vector matching in order to fetch the 
+ image description and headers, this way we dont progress to the next step under the assumption we have 
+ content we dont actually have.
+
+- Right now i am sort of abstracting the entire s3/file management and upload systme by just using local storage,
+and using poppler to keep static image copies to reflect on the frontend.  The server does not have to handle/fetch
+any object storage at this point.
+
+In terms of balancing autonomy vs guided experience and human vs ai control, I'm mostly looking to frontload
+any human work (tied into the above round trip choice), this allows us to have as educated of a conversation as necessary
+before beginning a longer ai work process.
+
+The fact-check step is intentionally lightweight: it does not create a new conversation turn, it just sends the
+current HTML draft from the active conversation to the same retrieval-backed model loop so the user can quickly verify that the visible claims
+still map back to the approved source library after edits.

@@ -1,0 +1,69 @@
+
+IMPLEMENTED
+───────────
+
+  Document ──────────────────────────────────────────────┐
+  │ id          uuid PK                                  │
+  │ filename    string UNIQUE                            │
+  │ docType     string                                   │
+  │ createdAt   datetime                                 │
+  └──┬──────────────┬───────────────────────────────────┘
+     │              │
+     ▼              ▼
+  Claim          VisualAsset
+  │ id     PK    │ id          PK
+  │ header       │ filename    (static URL)
+  │ text         │ description (GPT-4o vision)
+  │ subtext JSON │ assetType   CHART|IMAGE|ICON|TABLE
+  │ category ────┤             ──────────────────────
+  │   EFFICACY   └── documentId FK → Document
+  │   SAFETY
+  │   DOSING
+  │   INDICATION
+  │   GENERAL
+  │ chromaId     (ChromaDB vector ref)
+  └── documentId FK → Document
+
+  Conversation ──────────────────────────────────────────┐
+  │ id          uuid PK                                  │
+  │ title       string (from first message)              │
+  │ createdAt   datetime                                 │
+  │ updatedAt   datetime                                 │
+  └──┬───────────────────────────────────────────────────┘
+     │
+     ▼
+  Message
+  │ id             PK
+  │ role           USER | ASSISTANT
+  │ content        string (text or HTML)
+  └── conversationId FK → Conversation (CASCADE)
+
+
+ROADMAP (not yet built)
+───────────────────────
+
+  User
+  │ id, email, role   MARKETER | REVIEWER | ADMIN
+  └──┬────────────────────────────────────────────
+     │
+     ▼
+  ContentProject                     ← groups conversations into a campaign
+  │ id, name, contentType            EMAIL | BANNER | SOCIAL | SLIDE
+  │ status                           DRAFT | IN_REVIEW | APPROVED
+  └──┬── ownerId FK → User
+     │
+     ├──► Conversation (1:many)
+     │
+     └──► ContentVersion             ← snapshot of HTML at each major iteration
+          │ id, html, versionNum
+          │ createdAt
+          └── projectId FK → ContentProject
+              createdBy FK → User
+
+  ComplianceCheck                    ← per-version validation result
+  │ id
+  │ allClaimsApproved  bool
+  │ isiPresent         bool
+  │ flaggedItems       JSON
+  │ passed             bool
+  └── versionId FK → ContentVersion

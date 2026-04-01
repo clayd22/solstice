@@ -1,0 +1,76 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+}
+
+model Conversation {
+  id        String    @id @default(uuid())
+  title     String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  messages  Message[]
+}
+
+model Message {
+  id             String       @id @default(uuid())
+  role           MessageRole
+  content        String
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  createdAt      DateTime     @default(now())
+}
+
+enum ClaimCategory {
+  EFFICACY
+  SAFETY
+  DOSING
+  INDICATION
+  GENERAL
+}
+
+enum AssetType {
+  CHART
+  IMAGE
+  ICON
+  TABLE
+}
+
+model Document {
+  id        String        @id @default(uuid())
+  filename  String        @unique
+  docType   String
+  createdAt DateTime      @default(now())
+  claims    Claim[]
+  assets    VisualAsset[]
+}
+
+model Claim {
+  id         String   @id @default(uuid())
+  header     String
+  text       String
+  subtext    Json?
+  category   ClaimCategory
+  chromaId   String?
+  documentId String
+  document   Document @relation(fields: [documentId], references: [id])
+  createdAt  DateTime @default(now())
+}
+
+model VisualAsset {
+  id          String   @id @default(uuid())
+  filename    String
+  description String
+  assetType   AssetType
+  documentId  String
+  document    Document @relation(fields: [documentId], references: [id])
+  createdAt   DateTime @default(now())
+}

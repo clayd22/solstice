@@ -1,0 +1,187 @@
+SOLSTICE — SYSTEM ARCHITECTURE
+════════════════════════════════
+
+┌─────────────────────────────────────────────────────────────────┐
+│                        FRONTEND  (Next.js 14)                   │
+│                                                                 │
+│  /files                    /chat              /chat/[id]        │
+│  ┌──────────────┐   ┌─────────────────┐  ┌──────────────────┐  │
+│  │ File Browser │   │  New Chat Entry │  │ Conversation View│  │
+│  │ Upload PDF   │   │  (first message)│  │ Message Thread   │  │
+│  │ Run Ingest   │   └────────┬────────┘  │ HTML Preview     │  │
+│  │ Reset        │            │           │ Copy + Fact Check│  │
+│  └──────────────┘            │           └──────────────────┘  │
+│                              │                                  │
+│  State: useState (local)  •  Routing: App Router  •  No global store
+└──────────────────────────────┬──────────────────────────────────┘
+                               │ fetch /api/* (Next.js rewrite)
+                               ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                      BACKEND  (NestJS)  :3001                   │
+│                                                                 │
+│  POST /conversations         → ConversationController           │
+│  POST /conversations/:id/chat→   └─ ConversationService         │
+│  POST /conversations/:id/fact-check → ConversationController    │
+│  GET  /conversations         →       └─ loads message history   │
+│  GET  /conversations/:id     →           stores USER+ASSISTANT  │
+│                                                                 │
+│  POST /ingest                → IngestController                 │
+│                              →   └─ IngestService               │
+│                              →       ├─ pdf-parse (text)        │
+│                              →       ├─ pdftoppm (vision pages) │
+│                              →       ├─ pdfimages (assets)      │
+│                              →       └─ GPT-4o (extract/describe│
+│                                                                 │
+│  GET  /files                 → FilesController                  │
+│  POST /files/upload          →   └─ multer → /data             │
+│  DELETE /files/reset         →   └─ wipes DB + ChromaDB + files │
+│                                                                 │
+│  GET  /assets/*              → ServeStaticModule (/static)      │
+└───────────┬──────────────────────────┬──────────────────────────┘
+            │                          │
+            ▼                          ▼
+┌───────────────────┐      ┌───────────────────────────────────┐
+│   ChatService     │      │         STORAGE                   │
+│   Agentic Loop    │      │                                   │
+│                   │      │  PostgreSQL :5432                 │
+│  while(tool_calls)│      │  ┌─────────────┐                 │
+│  ┌─────────────┐  │      │  │ Document    │                 │
+│  │ get_avail_  │  │      │  │ Claim       │◄── ingestion    │
+│  │ categories()│  │      │  │ VisualAsset │                 │
+│  │ search_     │──┼─────►│  │ Conversation│◄── chat        │
+│  │ claims()    │  │      │  │ Message     │                 │
+│  │ get_claims()│  │      │  └─────────────┘                 │
+│  │ get_assets()│  │      │                                   │
+│  │ fact_check()│  │      │                                   │
+│  └─────────────┘  │      │  ChromaDB :8000                  │
+│         │         │      │  ┌─────────────┐                 │
+└─────────┼─────────┘      │  │ claims      │◄── embeddings   │
+          │                │  │ collection  │    (3-large)    │
+          ▼                │  └─────────────┘                 │
+┌──────────────────┐       │                                   │
+│  EXTERNAL APIs   │       │  Local Filesystem                 │
+│                  │       │  /data        ← PDFs              │
+│  OpenAI GPT-4o   │       │  /static/assets ← extracted PNGs │
+│  ├─ completions  │       └───────────────────────────────────┘
+│  │  (chat+ingest)│
+│  └─ vision       │
+│     (page render)│
+│                  │
+│  OpenAI Embeddings
+│  text-embedding  │
+│  -3-large        │
+└──────────────────┘
+
+
+INGESTION PIPELINE
+──────────────────
+
+  PDF file
+    │
+    ├─► pdf-parse ──► text per page
+    │     │                │
+    │     │         has text? ──Yes──► GPT-4o text extraction
+    │     │                │                   │
+    │     │          No ───┘           No ─────┘
+    │     │                │
+    │     └──► pdftoppm ──► page PNG ──► GPT-4o vision extraction
+    │                                           │
+    ├─► pdfimages ──► asset PNGs ──► GPT-4o vision description
+    │                    │                      │
+    │              /static/assets          VisualAsset
+    │                                      (DB + URL)
+    │
+    └── Claims ──► PostgreSQL ──► text-embedding-3-large ──► ChromaDB
+
+
+CHAT PIPELINE
+─────────────
+
+  User message
+      │
+      ▼
+  ConversationService
+  (loads full history from DB)
+      │
+      ▼
+  ChatService — agentic loop
+  ┌────────────────────────────┐
+  │ 1. get_available_categories│ ← Postgres (all headers + image descriptions)
+  │ 2. ask clarifying questions│
+  │ 3. search_claims(query)    │ ← ChromaDB semantic search (distance < 0.4)
+  │ 4. get_claims(ids)         │ ← Postgres full text fetch
+  │ 5. get_assets()            │ ← Postgres + static URLs
+  │ 6. generate HTML email     │ ← GPT-4o
+  └────────────────────────────┘
+      │
+      ▼
+  Response stored as Message
+  HTML rendered in frontend iframe
+
+
+FACT-CHECK PIPELINE
+───────────────────
+
+  Fact Check button
+      │
+      ▼
+  POST /conversations/:id/fact-check
+      │
+      ▼
+  ConversationService loads latest draft
+      │
+      ▼
+  ChatService — same tool loop
+  ┌────────────────────────────┐
+  │ 1. get_available_categories│
+  │ 2. inspect generated HTML  │
+  │ 3. search_claims(query)    │
+  │ 4. get_claims(ids)         │
+  │ 5. return PASS/REVIEW/FAIL │
+  └────────────────────────────┘
+      │
+      ▼
+  Result rendered beneath the draft preview
+
+
+EXAMPLE API CONVERSATION FLOW
+──────────────────────────────
+
+  POST /conversations
+  body: { message: "Email about FRUZAQLA efficacy for oncologists" }
+  → creates Conversation, stores USER message
+  → enters agentic loop:
+       tool: get_available_categories()  ← what do we have?
+       tool: search_claims("efficacy oncology")  ← ChromaDB
+  → LLM responds with clarifying question
+  → stores ASSISTANT message
+  ← returns { id: "abc", response: { content: "Who is the audience?" } }
+
+  POST /conversations/abc/chat
+  body: { message: "Healthcare providers, focus on PFS data" }
+  → loads full message history from DB
+  → enters agentic loop:
+       tool: search_claims("progression free survival HCP")
+       tool: get_claims(["id1","id2","id3"])
+       tool: get_assets()
+  → LLM generates HTML email
+  → stores USER + ASSISTANT messages, updates conversation.updatedAt
+  ← returns { content: "<html>...</html>" }
+
+  POST /conversations/abc/chat
+  body: { message: "Remove the header image" }
+  → loads history (now 4 messages)
+  → LLM edits HTML inline, no tool calls needed
+  → stores USER + ASSISTANT messages
+  ← returns { content: "<html>...</html>" }  (revised)
+
+  POST /conversations/abc/fact-check
+  body: { html: "<html>...</html>" }
+  → loads the current conversation draft
+  → enters the same retrieval-backed tool loop
+       tool: get_available_categories()
+       tool: search_claims("PFS claim from hero section")
+       tool: get_claims(["id2","id7"])
+       tool: list_claims_by_category("SAFETY")
+  → LLM returns a concise verification report
+  ← returns { content: "Overall: REVIEW\n..." }
