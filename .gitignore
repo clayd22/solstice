@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+*.db
+prisma/migrations/
+
+# ChromaDB local storage
+chroma/
+
+# OS
+.DS_Store
